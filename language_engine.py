@@ -59,7 +59,7 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-# Fixed-order category tuple (a set would make iteration order non-deterministic)
+
 CATEGORIES: tuple[str, ...] = (
     "noun", "verb", "adjective", "adverb", "pronoun",
     "preposition", "conjunction", "articles", "other",
@@ -86,7 +86,7 @@ _SUFFIX_RULES: tuple[tuple[str, str], ...] = (
     ("ate", "verb"), ("ize", "verb"), ("ise", "verb"),
 )
 
-# Words the suffix rules (or the fallback) would clearly mis-tag.
+
 _OVERRIDE_TAGS: dict[str, tuple[str, ...]] = {
     "answer": ("verb", "noun"),
     "best": ("adjective",),
@@ -133,12 +133,7 @@ def suggest_tags(word: str) -> list[str]:
             return [tag]
     return ["noun", "verb"]
 
-
-# --------------------------------------------------------------------------
-# Default library, restructured so every section carries its own tags (#2).
-# Words appearing in several sections automatically collect several tags
-# (e.g. "in" -> preposition + adverb, "end" -> noun + verb).
-# --------------------------------------------------------------------------
+-----------------------
 
 DEFAULT_SECTIONS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # --- PRONOUNS & DETERMINERS ---
@@ -411,32 +406,24 @@ DEFAULT_LIBRARY: list[str] = list(dict.fromkeys(
 SAVE_FILE = Path(__file__).with_name("language_engine_save.json")
 SAVE_VERSION = 6
 
-# --------------------------------------------------------------------------
-# Synapses (Neural Map phase 1): bounded Hebbian word-word wiring
-# --------------------------------------------------------------------------
+LEARNING_RATE = 0.1        
+SYNAPSE_DECAY = 0.995      
+WIRE_DISTANCE = 2          
+SYNAPSE_FLOOR = 0.001      
+EPISODE_CAP = 200          
 
-LEARNING_RATE = 0.1        # one verdict moves a fresh bond by 0.1 at most
-SYNAPSE_DECAY = 0.995      # applied on every save - unconfirmed wiring fades
-WIRE_DISTANCE = 2          # adjacent pairs full strength, distance-2 half
-SYNAPSE_FLOOR = 0.001      # dead bonds are pruned on save
-EPISODE_CAP = 200          # episodic memory: judged sentences kept for replay
 
-# Graphviz node colors per leading category (export, phase 5)
 CATEGORY_COLORS = {
     "noun": "#aef0aa", "verb": "#aec7f0", "adjective": "#f0dfa0",
     "adverb": "#e0c7f0", "pronoun": "#f0c7c7", "preposition": "#c7f0e0",
     "conjunction": "#f0e0c7", "articles": "#c7e0f0", "other": "#d9d9d9",
 }
 
-# Trust ladder (phase 6): [O]utomate unlocks when the AI judge has proven itself
-AUTOMATE_TRUST = 0.70            # Wilson lower bound required
-AUTOMATE_MIN_VOTES = 15          # joint side-by-side votes required
-AUTOMATE_MIN_VOTES_WINDOW = 20   # rolling window trust is computed over
 
-# --------------------------------------------------------------------------
-# Ollama advisory judge: zero-dependency, stdlib urllib only.
-# Prints a recommendation; never applies a verdict itself.
-# --------------------------------------------------------------------------
+AUTOMATE_TRUST = 0.70           
+AUTOMATE_MIN_VOTES = 15         
+AUTOMATE_MIN_VOTES_WINDOW = 20   
+
 
 OLLAMA_URL = os.environ.get("LEMMY_OLLAMA_URL", "http://localhost:11434/api/generate")
 OLLAMA_MODEL = os.environ.get("LEMMY_OLLAMA_MODEL", "qwen2.5:1.5b")
@@ -459,7 +446,7 @@ JUDGE_PROMPT = (
     "Judgment:"
 )
 
-# Map AI recommendation -> our verdict letters
+
 RECOGNITION_TO_VERDICT = {"correct": "y", "jumbled": "s", "wrong": "n"}
 VERDICT_LABELS = {"y": "correct", "s": "jumbled", "n": "wrong"}
 
@@ -507,7 +494,7 @@ def ask_ollama(
     text = str(data.get("response", "")).strip().lower()
     if not text:
         return None
-    # prefer the first word (models asked for exactly one word), then scan
+
     first = text.split()[0].strip(".,:;!?\"'")
     if first in RECOGNITION_TO_VERDICT:
         return first
@@ -527,21 +514,16 @@ def ollama_online(timeout: float = 0.5, url: str | None = None) -> bool:
     except (urllib.error.URLError, OSError, ValueError, TimeoutError):
         return False
 
-# --------------------------------------------------------------------------
-# Morphology: noun plurality and subject-verb agreement (#15)
-# --------------------------------------------------------------------------
 
 CORE_BASE_VERBS: frozenset[str] = frozenset(
     next(words for tags, words in DEFAULT_SECTIONS if "run" in words)
 )
 
-# Base forms safe to inflect with -s / strip -s (aux + irregular-base words).
 BASE_FORM_VERBS: frozenset[str] = CORE_BASE_VERBS | frozenset({
     "do", "have", "be", "go", "see", "make", "get", "know", "take", "come",
     "think", "give", "find", "say", "tell", "cure", "cost", "end", "change",
 })
 
-# Auxiliary/be forms -> number they encode
 AUX_NUMBER: dict[str, str] = {
     "is": "s", "am": "s", "are": "p", "was": "s", "were": "p",
     "has": "s", "have": "p", "does": "s", "do": "p",
@@ -551,7 +533,6 @@ AUX_SWAP: dict[str, str] = {
     "has": "have", "have": "has", "does": "do", "do": "does",
 }
 
-# Pronouns that take plural verb agreement ("you run", "they are")
 PLURAL_PRONOUNS: frozenset[str] = frozenset({
     "i", "you", "we", "they", "them", "us", "these", "those",
 })
@@ -655,8 +636,7 @@ MIN_STRUCTURE_RATE = 0.7
 
 @dataclass
 class Concept:
-    # Soft category priors in [0, 1] (phase 3) - usage in judged sentences
-    # shifts them, so words migrate toward the slots where they've succeeded.
+
     categories: dict[str, float] = field(default_factory=dict)
     times_seen: int = 1
 
@@ -683,27 +663,24 @@ class MegaScanningEngine:
     min_word_length: int = 2
     max_attempts: int = 2000
     rng: random.Random = field(default_factory=random.Random)
-    # Code-derived auto tags; scanned library words learn without prompting (#2)
+   
     auto_tags: dict[str, list[str]] = field(default_factory=lambda: dict(DEFAULT_TAGS))
-    # Session-only history powering the undo command (#13)
-    # entries: (structure, verdict, tokens, previous_weights, previous_cats)
+  
     feedback_log: list[
         tuple[tuple[str, ...], str, list[str], dict[tuple[str, str], float], dict[str, dict[str, float]]]
     ] = field(default_factory=list)
-    # Neural Map: symmetric word-word association weights in [-1, 1]
+  
     synapses: dict[tuple[str, str], float] = field(default_factory=dict)
     learning_rate: float = LEARNING_RATE
-    # Rolling AI-vs-human agreement telemetry (session only)
+
     judge_agreement: list[bool] = field(default_factory=list)
-    # Trust ladder (phase 6): 'advisory' | 'assist' | 'auto' (session only)
+
     judge_mode: str = "advisory"
     auto_runs: int = 0
-    # Spreading activation (phase 2): rebuilt per sentence, never persisted
+   
     activation: dict[str, float] = field(default_factory=dict)
-    # Episodic memory (phase 4): (sentence, structure, verdict), persisted
+ 
     episodes: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)
-
-    # ---------------- scanning ----------------
 
     def generate_and_scan(self, length: int = 40) -> tuple[str, list[str]] | None:
         """Generate a random letter matrix and extract non-overlapping words.
@@ -745,7 +722,7 @@ class MegaScanningEngine:
         self.search_library.add(word)
         return True
 
-    # ---------------- feedback ----------------
+
 
     def record_feedback(
         self,
@@ -780,8 +757,7 @@ class MegaScanningEngine:
         if len(self.feedback_log) > 100:
             del self.feedback_log[:-100]
 
-        # episodic memory (phase 4): the sentence as it was judged.
-        # always appended (even blank) so undo pops stay aligned with the log
+
         text = sentence or (" ".join(base).capitalize() + "." if base else "")
         self.episodes.append((text, structure, verdict, source))
         if len(self.episodes) > EPISODE_CAP:
@@ -865,7 +841,7 @@ class MegaScanningEngine:
                     continue
                 key = (a, b) if a < b else (b, a)
                 if key in previous:
-                    continue  # already updated within this sentence
+                    continue  
                 old = self.synapses.get(key, 0.0)
                 previous[key] = old
                 factor = 1.0 if j - i == 1 else 0.5
@@ -917,8 +893,7 @@ class MegaScanningEngine:
             concept = self.vocabulary.get(word)
             if concept is not None:
                 concept.categories = cats
-        # tails of feedback_log and episodes stay aligned (both append per
-        # verdict, both trim oldest-first), so popping both reverts the event
+     
         if self.episodes:
             self.episodes.pop()
         return structure, verdict
@@ -943,7 +918,7 @@ class MegaScanningEngine:
             self.synapses.items(), key=lambda kv: abs(kv[1]), reverse=True
         ):
             edges.append({"source": a, "target": b, "weight": round(weight, 6)})
-            for w in (a, b):  # wired tokens may not be vocabulary concepts
+            for w in (a, b):
                 if w not in seen:
                     seen.add(w)
                     nodes.append({"word": w, "categories": {}, "times_seen": 0})
@@ -1053,7 +1028,6 @@ class MegaScanningEngine:
         total = sum(t for _, t in self.grammar_weights.values())
         return max(EXPLORE_FLOOR, 1.0 / (1.0 + total / EXPLORE_HALF_LIFE))
 
-    # ---------------- judge trust (phase 6) ----------------
 
     def trust_score(self) -> float:
         """Wilson lower bound of AI-vs-human agreement over the last 20 votes.
@@ -1096,7 +1070,6 @@ class MegaScanningEngine:
         trust = self.trust_score()
         return max(5, min(20, round(5 + (trust - AUTOMATE_TRUST) * 60)))
 
-    # ---------------- sentence generation ----------------
 
     def formulate_sentence(
         self, seed_words: list[str] | None = None
@@ -1117,7 +1090,7 @@ class MegaScanningEngine:
                 if category in cat_map:
                     cat_map[category].append(w)
 
-        # Rank learned structures by Wilson lower bound, gated on raw rate (#9)
+        
         best: tuple[float, tuple[str, ...]] | None = None
         for struct, (wins, total) in self.grammar_weights.items():
             if total < 3 or wins / total < MIN_STRUCTURE_RATE:
@@ -1132,7 +1105,7 @@ class MegaScanningEngine:
             available = [c for c in CATEGORIES if cat_map[c]]
             if not available:
                 return None
-            # sampling WITH replacement so repeated-category structures can emerge
+           
             n_slots = self.rng.randint(2, 5)
             structure = tuple(self.rng.choice(available) for _ in range(n_slots))
         else:
@@ -1152,17 +1125,17 @@ class MegaScanningEngine:
     ) -> tuple[list[str], list[tuple[str, bool]]]:
         """Pick one word per slot with dedupe, a/an lookahead, agreement, plurality."""
         if seed_words:
-            self.spread_from(seed_words)   # phase 7: reply walks YOUR cascade
+            self.spread_from(seed_words)   
         else:
-            self.spread_activation()  # phase 2: associative walk, fresh per sentence
-        chosen: list[str] = []            # final tokens for output
-        slots: list[tuple[str, bool]] = []  # (category, is_plural)
-        used: set[str] = set()            # BASE forms, so inflection can't break dedupe
+            self.spread_activation()  
+        chosen: list[str] = []            
+        slots: list[tuple[str, bool]] = []  
+        used: set[str] = set()           
         i = 0
         while i < len(structure):
             cat = structure[i]
 
-            # Article + noun pair: peek the noun so a/an agrees with it (#6)
+         
             if (
                 cat == "articles"
                 and i + 1 < len(structure)
@@ -1173,7 +1146,7 @@ class MegaScanningEngine:
                 articles = cat_map["articles"]
                 fresh = [a for a in articles if a not in used] or articles
                 noun = self._pick_unused(cat_map["noun"], used)
-                # if only one of a/an is still unused, prefer a noun it fits
+                
                 if ("a" in fresh) != ("an" in fresh):
                     want_vowel = "an" in fresh
                     fits = [
@@ -1190,7 +1163,7 @@ class MegaScanningEngine:
                         noun, plural = p, True
                 article = "the" if plural else self._pick_article(articles, noun, used)
                 used.add(article)
-                used.add(noun)  # final (possibly plural) token
+                used.add(noun)  
                 chosen.extend([article, noun])
                 slots.extend([("articles", False), ("noun", plural)])
                 i += 2
@@ -1200,12 +1173,12 @@ class MegaScanningEngine:
             if not options:
                 return [], []
             if cat == "articles" and "the" in options and "the" not in used:
-                # no noun lookahead available -> the is always safe
+               
                 base = "the"
             else:
                 base = self._pick_unused(options, used)
 
-            # inflect, retrying with another base if the final form would collide
+           
             tried: set[str] = {base}
             word, plural = base, False
             for _ in range(len(options) + 1):
@@ -1224,7 +1197,7 @@ class MegaScanningEngine:
                 base = self._pick_unused(options, used | tried)
 
             used.add(base)
-            used.add(word)  # final (possibly inflected) token
+            used.add(word)  
             chosen.append(word)
             slots.append((cat, plural))
             i += 1
@@ -1241,8 +1214,8 @@ class MegaScanningEngine:
         acts = [max(self.activation.get(w, 0.0), 0.0) for w in unused]
         total = sum(acts)
         if total <= 0.0 or self.rng.random() < EXPLORE_FLOOR:
-            return self.rng.choice(unused)  # noise floor: bonds never dictate
-        # temperature tied to exploration decay: early = flat, later = sharp
+            return self.rng.choice(unused)  
+       
         beta = 1.0 + (1.0 - self.explore_probability()) * 4.0
         weights = [a ** beta for a in acts]
         if sum(weights) <= 0.0:
@@ -1260,7 +1233,7 @@ class MegaScanningEngine:
         match = "an" if noun[0].lower() in VOWELS else "a"
         if match in fresh:
             return match
-        # matching a/an already used -> 'the', then any fresh article (no dup)
+      
         if "the" in fresh:
             return "the"
         return fresh[0]
@@ -1274,7 +1247,6 @@ class MegaScanningEngine:
             return flag
         return None
 
-    # ---------------- persistence ----------------
 
     def _prune_grammar_weights(self, cap: int = 500) -> None:
         """Trim clear losers and, over the cap, the least-informed entries (#11)."""
@@ -1321,7 +1293,7 @@ class MegaScanningEngine:
                 for text, struct, verdict, source in self.episodes
             ],
         }
-        # Atomic write + .bak backup so a crash can never corrupt the save (#5)
+        
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         if path.exists():
@@ -1343,14 +1315,14 @@ class MegaScanningEngine:
         engine.max_attempts = int(data.get("max_attempts", engine.max_attempts))
         engine.learning_rate = float(data.get("learning_rate", engine.learning_rate))
 
-        # synapse graph (v5 saves have none -> empty wiring)
+      
         engine.synapses = {}
         for key, weight in data.get("synapses", {}).items():
             parts = key.split("\t")
             if len(parts) == 2:
                 engine.synapses[(parts[0], parts[1])] = float(weight)
 
-        # episodic memory (v5 saves have none; v6.0 early saves are 3-tuples)
+       
         engine.episodes = []
         for item in data.get("episodes", []):
             if isinstance(item, list) and len(item) in (3, 4):
@@ -1372,20 +1344,20 @@ class MegaScanningEngine:
                     (int(rng_state[0]), tuple(int(x) for x in rng_state[1]), rng_state[2])
                 )
             except (ValueError, TypeError):
-                pass  # corrupt state -> keep entropy-seeded rng
+                pass  
 
         parsed: dict[str, Concept] = {}
         for w, c in data.get("vocabulary", {}).items():
-            if "category" in c:  # legacy single-category save migration
+            if "category" in c: 
                 raw = [c["category"]]
             else:
                 raw = c.get("categories", [])
-            if isinstance(raw, dict):  # v6 soft priors pass straight through
+            if isinstance(raw, dict):  
                 cats = {str(k): float(v) for k, v in raw.items()}
-            else:  # v4/v5 hard tag lists -> priors seeded at 1.0
+            else:  
                 cats = {t: 1.0 for t in raw if t in CATEGORIES} or {"other": 1.0}
             parsed[w] = Concept(categories=cats, times_seen=c.get("times_seen", 1))
-        # a and an are ALWAYS hard-coded alive in the brain map
+        
         parsed.setdefault("a", Concept(categories={"articles": 1.0}, times_seen=1))
         parsed.setdefault("an", Concept(categories={"articles": 1.0}, times_seen=1))
         engine.vocabulary = parsed
@@ -1397,15 +1369,6 @@ class MegaScanningEngine:
         return engine
 
 
-# --------------------------------------------------------------------------
-# Interactive CLI
-# --------------------------------------------------------------------------
-
-# --------------------------------------------------------------------------
-# Terminal styling (v6.1): cobalt chrome + gold voice.
-# Degrades cleanly: 24-bit truecolor -> basic 16 -> plain text, so pipes,
-# tests and NO_COLOR terminals never see an escape byte.
-# --------------------------------------------------------------------------
 
 _TRUE_COLORS: dict[str, str] = {
     "cobalt": "\033[38;2;64;112;255m",
@@ -1415,8 +1378,8 @@ _TRUE_COLORS: dict[str, str] = {
     "white": "\033[38;2;232;232;232m",
 }
 _BASIC_COLORS: dict[str, str] = {
-    "cobalt": "\033[94m",   # bright blue
-    "gold": "\033[93m",     # bright yellow
+    "cobalt": "\033[94m",  
+    "gold": "\033[93m",     
     "green": "\033[32m",
     "red": "\033[31m",
     "white": "\033[37m",
@@ -1425,7 +1388,7 @@ _DIM_SEQ = "\033[2m"
 _BOLD_SEQ = "\033[1m"
 _RESET = "\033[0m"
 
-_COLOR_MODE: str | None = None  # decided once per process
+_COLOR_MODE: str | None = None 
 
 
 def color_mode() -> str:
@@ -1444,11 +1407,11 @@ def color_mode() -> str:
         ):
             _COLOR_MODE = "none"
         elif os.environ.get("COLORTERM") in ("truecolor", "24bit") or os.name == "nt":
-            _COLOR_MODE = "true"   # Win10+ conhost & Windows Terminal: 24-bit OK
+            _COLOR_MODE = "true"  
         else:
-            _COLOR_MODE = "basic"  # conservative default elsewhere
+            _COLOR_MODE = "basic"  
         if os.name == "nt" and _COLOR_MODE != "none":
-            os.system("")  # switch on VT processing in legacy conhost (once)
+            os.system("") 
     return _COLOR_MODE
 
 
@@ -1490,7 +1453,7 @@ def warn(text: str) -> str:
     return paint(f"⚠ {text}", "gold", bold=True)
 
 
-# Verdict semantics: gold = best, cobalt = middle, red = worst.
+
 VERDICT_COLORS: dict[str, str] = {"correct": "gold", "jumbled": "cobalt", "wrong": "red"}
 
 
@@ -1507,7 +1470,7 @@ def menu_item(letter: str, label: str) -> str:
 
 
 def heading(text: str) -> str:
-    # total visible width 60, matching the banner box
+  
     return (paint(f"── {text} ", "cobalt", bold=True)
             + cobalt("─" * max(4, 56 - len(text))))
 
@@ -1626,7 +1589,6 @@ def _logic_step(engine: MegaScanningEngine) -> None:
     else:
         print(dim("    new structure - no votes recorded yet"))
 
-    # Advisory by default; in auto mode this may judge without you (phase 6)
     recommendation = ask_ollama(sentence, examples=engine.recent_examples())
     if recommendation:
         print(f"  {dim('· ollama thinks:')} {verdict_text(recommendation)}")
@@ -1634,7 +1596,6 @@ def _logic_step(engine: MegaScanningEngine) -> None:
     trust = engine.trust_score()
     tokens = sentence.rstrip(".").lower().split()
 
-    # ---- L2: automate - auto mode, recommendation present, not quiz time ----
     if engine.judge_mode == "auto" and recommendation:
         engine.auto_runs += 1
         if engine.auto_runs % engine.quiz_interval() == 0:
@@ -1649,7 +1610,7 @@ def _logic_step(engine: MegaScanningEngine) -> None:
                   f"at eta x trust {trust:.2f}. {dim('[U]ndo if I got it wrong.')}")
             return
 
-    # ---- L0/L1: human prompt (assist: Enter accepts the recommendation) ----
+   
     joint = len(engine.judge_agreement[-AUTOMATE_MIN_VOTES_WINDOW:])
     assist = bool(recommendation) and joint >= 10
     y_key, s_key, n_key = gold("y"), cobalt("s"), red("n")
@@ -1690,7 +1651,7 @@ def _logic_step(engine: MegaScanningEngine) -> None:
         print(dim(f"  -> Synapses {verb}: {len(engine.feedback_log[-1][3])} pairs touched. "
                   f"Try [N]eighbors to inspect."))
 
-    # ---- self-demotion: trust is live, repeated overrides push it down ----
+    
     if engine.judge_mode == "auto" and engine.judge_agreement:
         trust = engine.trust_score()
         if trust < AUTOMATE_TRUST:
@@ -1698,13 +1659,10 @@ def _logic_step(engine: MegaScanningEngine) -> None:
             print("  " + warn(f"Ollama lost the plot - trust {trust:.2f}. Back to advisory."))
 
 
-# --------------------------------------------------------------------------
-# Conversation (phase 7): LEMMY speaks for itself, and every turn teaches it.
-# Pure toy: no Ollama in this loop, zero deps, works offline always.
-# --------------------------------------------------------------------------
 
-CHAT_TOP_N = 6      # brain-state concepts shown per turn
-CHAT_WIRE_CAP = 8   # unique words per side wired per turn (bounds the cost)
+
+CHAT_TOP_N = 6      
+CHAT_WIRE_CAP = 8  
 
 
 def _chat_step(engine: MegaScanningEngine) -> None:
@@ -1731,7 +1689,7 @@ def _chat_step(engine: MegaScanningEngine) -> None:
         if raw.lower() in ("/quit", "/q", "/exit", "/bye"):
             break
 
-        # --- tokenize: lowercase, strip punctuation, map to base forms ---
+       
         tokens = [
             t.strip(string.punctuation).lower()
             for t in raw.split()
@@ -1745,11 +1703,11 @@ def _chat_step(engine: MegaScanningEngine) -> None:
             elif len(t) >= engine.min_word_length:
                 unknown[t] = unknown.get(t, 0) + 1
 
-        # --- brain state: your words light up the cascade ---
+        
         if known:
             activation = engine.spread_from(known)
         else:
-            activation = engine.spread_activation()  # empty input: its own thought
+            activation = engine.spread_activation() 
         top = sorted(
             ((w, v) for w, v in activation.items() if w in engine.vocabulary),
             key=lambda kv: -kv[1],
@@ -1758,7 +1716,7 @@ def _chat_step(engine: MegaScanningEngine) -> None:
             lit = " · ".join(f"{w} {v:.2f}" for w, v in top)
             print(f"    {cobalt('· brain')}  {dim(lit)}")
 
-        # --- reply: a sentence walked over YOUR activation field ---
+        
         result = engine.formulate_sentence(
             seed_words=known if known else None
         )
@@ -1769,7 +1727,7 @@ def _chat_step(engine: MegaScanningEngine) -> None:
         turns += 1
         print(f"  {gold('lemmy')}{dim(':')} {gold(sentence, bold=True)}")
 
-        # --- teaching part 1 (automatic): wire what you said to what it said ---
+        
         reply_words = [
             engine._base_form(t)
             for t in sentence.rstrip(".").lower().split()
@@ -1780,7 +1738,7 @@ def _chat_step(engine: MegaScanningEngine) -> None:
         if wired:
             print(dim(f"    · +{wired} pairs wired"))
 
-        # --- teaching part 2 (optional): rate the structure it used ---
+
         answer = input(f"    {dim('teach? (Enter=skip · y/s/n)')} ").strip().lower()
         if answer in ("y", "yes", "s", "n", "no"):
             verdict = {"y": "y", "yes": "y", "s": "s", "n": "n", "no": "n"}[answer]
@@ -1797,7 +1755,6 @@ def _chat_step(engine: MegaScanningEngine) -> None:
         else:
             print(dim("    · rated: skip"))
 
-    # --- exit: offer to learn the words it did not know ---
     if unknown:
         words = sorted(unknown)
         listed = ", ".join(gold(w) for w in words)
